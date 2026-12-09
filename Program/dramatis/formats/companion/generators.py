@@ -41,7 +41,8 @@ def seeded_pronouns(data: dict, seed: str, group: str | None = None) -> str:
 
 
 def name(data: dict, *, seed: str, pronouns: str | None = None, group: str | None = None,
-         family: str | None = None, age: int | None = None, avoid=()) -> dict:
+         family: str | None = None, age: int | None = None, avoid=(),
+         taken: naming.Taken | None = None) -> dict:
     """A resident's name from the city's name groups. `family` keeps a relative's family name.
 
     In modern settings a group linked to cultures takes the given name from what babies were called around
@@ -51,6 +52,10 @@ def name(data: dict, *, seed: str, pronouns: str | None = None, group: str | Non
     Someone unrelated (no `family`) never gets a family name in `avoid` or in the city's `kin` (the
     companion's own and their relatives', set by companion/life/network.py): only that family name is drawn
     again, from the same seed, so everyone else's name stays as it was.
+
+    With `taken` (naming.Taken: the names the story already has), the given name is none of them nor one letter from
+    one, an unrelated person's family name is none of them, and the name drawn joins them. Each part is drawn again
+    on its own, as above; without `taken` a seed's name is what it always was.
     """
     groups, mix = catalog.name_groups(data)
     group = group_of(data, seed, group)
@@ -63,26 +68,23 @@ def name(data: dict, *, seed: str, pronouns: str | None = None, group: str | Non
         links = {key: weight for key, weight in links.items() if not naming.culture(key)['surnames']
                  or naming.base_family(key, family) in naming.culture_surnames(key)}
     culture = pick(seed, 'culture', list(links), list(links.values())) if links else None
+    born = None
     if culture:
         age = age if age is not None else 22 + round(unit(seed, 'name-age') * 42)
-        given = _given_for(seed, culture, naming.present_year(data) - age, pronouns)
-    else:
-        pools = [names[GIVEN[pronouns]]] if pronouns in GIVEN else [names['neutral']]
-        if names['neutral'] and unit(seed, 'neutral-name') < 0.12:
-            pools.insert(0, names['neutral'])
-        pools += [names['feminine'] + names['masculine'] + names['neutral']]
-        given = pick(seed, 'given', next(pool for pool in pools if pool))
+        born = naming.present_year(data) - age
+    given = _settled(lambda seed: _given(seed, names, culture, born, pronouns), seed, 'given',
+                     lambda found: taken is not None and taken.near(found))
     if family:
         family = naming.gendered(culture, naming.base_family(culture, family), pronouns) if culture else family
     else:
         avoid = {item.casefold() for item in (*avoid, *data.get('kin', ()))}
-        family = _family(seed, culture, pronouns, names, groups, mix)
-        for attempt in range(1, 9):
-            if not family or not avoid & {family.casefold(), naming.base_family(culture, family).casefold()}:
-                break
-            family = _family(f'{seed}:family:{attempt}', culture, pronouns, names, groups, mix)
+        family = _settled(lambda seed: _family(seed, culture, pronouns, names, groups, mix), seed, 'family',
+                          lambda found: bool(avoid & {found.casefold(), naming.base_family(culture, found).casefold()})
+                          or taken is not None and taken.has(found))
     if pronouns == 'she':
         family = _feminine_family(family, names)
+    if taken:
+        taken.add(given, family)
     return {'given': given, 'family': family, 'full': f'{given} {family}', 'pronouns': PRONOUNS[pronouns],
             'group': group, 'culture': culture}
 

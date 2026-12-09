@@ -9,6 +9,7 @@ nothing here produces them, and any name a model writes is checked against them.
 """
 import json
 import re
+import unicodedata
 from functools import cache
 from importlib import resources
 
@@ -160,6 +161,80 @@ def invented_in(text: str, allowed: str = '') -> list[str]:
 def allowed_words(*parts) -> str:
     """Text to pass as `allowed`: anything the user typed or the world data contains (as JSON)."""
     return ' '.join(part if isinstance(part, str) else json.dumps(part, ensure_ascii=False) for part in parts if part)
+
+
+# --- Names the story already has ------------------------------------------------------------------
+
+CAPITALISED = re.compile(r"[^\W\d_][\w'’-]*")
+# What a sentence ends on: a capitalised word right after one may be no name at all (The, She, When).
+SENTENCE_END = '.!?:;"“”\n'
+POSSESSIVE = re.compile(r"['’]s?$")
+# A capitalised word of running text shorter than this is not matched a letter apart: "I" would keep out Li and Vi.
+SHORTEST_CLOSE = 3
+
+
+def plain(word: str) -> str:
+    """A word as two spellings of one name compare: no accents, no case (José is Jose, Itō is Ito)."""
+    return ''.join(ch for ch in unicodedata.normalize('NFKD', word) if not unicodedata.combining(ch)).casefold()
+
+
+def one_apart(a: str, b: str) -> bool:
+    """Whether two words are the same or differ by one letter changed, added or dropped (Tina and Gina, Jon and
+    John)."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    at = 0
+    while at < len(a) and at < len(b) and a[at] == b[at]:
+        at += 1
+    if len(a) == len(b):
+        return a[at + 1:] == b[at + 1:]
+    return a[at + 1:] == b[at:] if len(a) > len(b) else a[at:] == b[at + 1:]
+
+
+class Taken:
+    """The names a story already has, so a new person is not given one of them, nor a given name one letter from
+    one (generators.name's `taken`): a second Maria beside the companion's sister reads as the same woman, and a Marla
+    beside her as a typo.
+
+    `names` are people's names as written. `seen` is text the story is told in (the character sheet, the conversation
+    so far): every capitalised word in it is held as a name, since holding a word that is none only costs a redraw.
+    A word that only ever starts a sentence there (The, She, When) is not matched a letter apart, or it would keep
+    Theo, Shea and Wren out of every story. Each name drawn with it is added, so a list drawn together has no twins.
+    """
+
+    def __init__(self, names=(), seen: str = ''):
+        self.exact, self.close = set(), set()
+        self.add(*names)
+        seen = seen or ''
+        for word, start in self.found(seen):
+            before = seen[:start].rstrip(' \t')
+            self.exact.add(word)
+            if before and before[-1] not in SENTENCE_END and len(word) >= SHORTEST_CLOSE:
+                self.close.add(word)
+
+    @staticmethod
+    def found(text: str | None) -> list[tuple[str, int]]:
+        """(word, where it starts) for each capitalised word of a text, plain, without a possessive's ending."""
+        return [(plain(POSSESSIVE.sub('', found[0])), found.start()) for found in CAPITALISED.finditer(text or '')
+                if found[0][0].isupper()]
+
+    def words(self, name: str | None) -> list[str]:
+        return [word for word, _start in self.found(name)]
+
+    def add(self, *names: str | None):
+        for name in names:
+            self.exact.update(self.words(name))
+            self.close.update(self.words(name))
+
+    def has(self, name: str | None) -> bool:
+        """Whether any word of a name is one the story has: for a family name, which may be one letter from another
+        (Hall, Hill) as real ones are."""
+        return any(word in self.exact for word in self.words(name))
+
+    def near(self, name: str | None) -> bool:
+        """Whether any word of a given name is one the story has, or one letter from one."""
+        return any(word in self.exact or any(one_apart(word, other) for other in self.close)
+                   for word in self.words(name))
 
 
 # --- Family names that change with gender ---------------------------------------------------------

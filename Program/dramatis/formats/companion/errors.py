@@ -3,10 +3,12 @@
 
 
 class DomainError(Exception):
-    def __init__(self, message: str, status: int = 400, code: str = 'request'):
+    def __init__(self, message: str, status: int = 400, code: str = 'request', extra: dict | None = None):
         self.message = message
         self.status = status
         self.code = code
+        # More for the page to act on, beside the message (companion/main.py domain_error).
+        self.extra = extra or {}
         super().__init__(message)
 
 
